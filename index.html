@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>多巴胺獎賞預測誤差 Dopamine RPE &amp; TD Learning</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#120e1e;color:#eee9f7}
+header{padding:20px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(23px,5vw,38px)}
+.sub{color:#b3a8cc;margin:6px 0}.banner{background:#2e1a3a;border:1px solid #7c4da3;color:#e3c8ff;border-radius:10px;padding:10px 12px;margin:12px 0;font-size:14px}
+main{max-width:1080px;margin:auto;padding:8px 16px 24px;display:grid;gap:14px}
+.card{background:#1d1730;border:1px solid #372c55;border-radius:14px;padding:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{font-size:13px;color:#b3a8cc;display:block}input[type=range]{width:100%}
+.val{color:#fff;font-weight:700}button{background:#7c3aed;color:#fff;border:0;border-radius:9px;padding:9px 13px;cursor:pointer;font-size:15px;margin:2px}
+button.alt{background:#372c55}button:active{transform:scale(.98)}
+canvas{width:100%;height:auto;display:block;background:#0d0a18;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}
+.stat{background:#0d0a18;border-radius:10px;padding:10px}.stat b{font-size:20px;display:block}.stat span{font-size:12px;color:#b3a8cc}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:#8d81ad;font-size:13px;line-height:1.6}
+code{color:#e3c8ff}
+</style></head><body>
+<header><h1>🧠 多巴胺獎賞預測誤差 Dopamine RPE &amp; TD Learning</h1>
+<p class="sub">TD(λ) 學習代理的獎賞預測誤差 δ，如何從「獎賞時刻」轉移到「預測線索」，模仿多巴胺神經元的放電模式。</p>
+<div class="banner">⚠️ 教學模型（示意）：簡化的 TD 學習模擬，非真實神經資料，<b>非醫療建議</b>。</div></header>
+<main>
+<section class="card"><div class="grid">
+<div><label>學習率 α <span class="val" id="aVal"></span></label><input id="alpha" type="range" min="1" max="60" value="20"></div>
+<div><label>折扣 γ <span class="val" id="gVal"></span></label><input id="gamma" type="range" min="80" max="100" value="95"></div>
+<div><label>資格跡 λ <span class="val" id="lVal"></span></label><input id="lambda" type="range" min="0" max="100" value="80"></div>
+<div><label>獎賞大小 <span class="val" id="rVal"></span></label><input id="reward" type="range" min="1" max="30" value="10"></div>
+<div><label>訓練回合數 <span class="val" id="tVal"></span></label><input id="trials" type="range" min="5" max="200" value="80"></div>
+</div>
+<p><button id="trainBtn">▶ 訓練</button><button class="alt" id="stepBtn">單步一回合</button>
+<button class="alt" id="omitBtn">獎賞省略測試</button><button class="alt" id="blockBtn">阻斷效應 Blocking</button>
+<button class="alt" id="resetBtn">重置</button></p>
+<p class="sub" id="status">尚未訓練。每一回合：t=3 線索（CS）出現，t=20 獎賞送達。</p></section>
+<section class="card"><canvas id="cv" width="980" height="430"></canvas>
+<p class="sub">上：價值函數 V(t)（第一回合 vs 目前）。下：預測誤差 δ(t) 與示意多巴胺放電率（基線 5 Hz + 18·δ，下限 0）。</p></section>
+<section class="card"><canvas id="cv2" width="980" height="260"></canvas>
+<p class="sub">逐回合追蹤：線索出現時 δ（紫）上升、獎賞時 δ（橘）下降——RPE 轉移至線索。</p></section>
+<section class="card"><div class="stats">
+<div class="stat"><span>目前回合</span><b id="sTrial">0</b></div>
+<div class="stat"><span>V（線索）</span><b id="sVcue">—</b></div>
+<div class="stat"><span>δ（線索出現）</span><b id="sDCue">—</b></div>
+<div class="stat"><span>δ（獎賞）</span><b id="sDRew">—</b></div>
+<div class="stat"><span>省略時 δ（獎賞時刻）</span><b id="sOmit">—</b></div>
+<div class="stat"><span>Blocking：w<sub>B</sub> 阻斷 / 對照</span><b id="sBlock">—</b></div>
+</div></section>
+<section class="card"><h2>模型</h2>
+<p>時間切成 24 步：線索出現前為未表徵的基線（V=0），線索後採完整序列複合刺激（CSC）表徵，每一步是一個狀態，價值 V(t) 以 TD(λ) 更新——</p>
+<p><code>δ<sub>t</sub> = r<sub>t</sub> + γV(t+1) − V(t)</code>；<code>e ← γλe + x<sub>t</sub></code>（資格跡）；<code>V ← V + αδ<sub>t</sub>e</code>。</p>
+<p>未訓練時 δ 只在獎賞時爆發；學會後 V 在線索處跳升，δ 轉移到線索出現、獎賞時 δ≈0；若預期獎賞被省略，δ 在原獎賞時刻出現負向凹陷（dopamine dip）。這與 Schultz 等人記錄到的多巴胺神經元反應定性一致（教學模型，數值為示意）。<b>阻斷效應</b>：先學 A→獎賞，再學 AB→獎賞，因 δ 已≈0，B 幾乎學不到東西（Kamin blocking）。</p></section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型（示意資料），非醫療建議、非臨床或心理治療工具。內容僅供學習參考，不保證正確性。</footer>
+<script>
+"use strict";
+var T=24,CUE_T=3,REWARD_T=20;
+function createTrainer(opts){
+  opts=opts||{};
+  var alpha=(opts.alpha==null?0.2:opts.alpha),gamma=(opts.gamma==null?0.95:opts.gamma),
+      lambda=(opts.lambda==null?0.8:opts.lambda),reward=(opts.reward==null?1:opts.reward);
+  var V=new Array(T+1).fill(0),trial=0,history=[],firstDelta=null,lastDelta=null;
+  function runTrial(rewardOverride,learn){
+    var r=(rewardOverride==null?reward:rewardOverride);
+    var e=new Array(T+1).fill(0),deltas=new Array(T).fill(0);
+    for(var t=0;t<T;t++){
+      var rt=(t===REWARD_T)?r:0;
+      var delta=rt+gamma*V[t+1]-V[t];
+      deltas[t]=delta;
+      for(var i=0;i<=T;i++)e[i]*=gamma*lambda;
+      e[t]+=1;
+      if(learn!==false)for(var j=CUE_T;j<T;j++)V[j]+=alpha*delta*e[j]; // 線索前為未表徵的基線狀態，V 固定為 0
+    }
+    return deltas;
+  }
+  function step(){
+    var deltas=runTrial(null,true);trial++;
+    if(!firstDelta)firstDelta=deltas.slice();
+    lastDelta=deltas;
+    var rec={trial:trial,deltaCue:deltas[CUE_T-1],deltaReward:deltas[REWARD_T],vCue:V[CUE_T]};
+    history.push(rec);return rec;
+  }
+  function omission(){var d=runTrial(0,false);return {deltas:d,deltaReward:d[REWARD_T],deltaCue:d[CUE_T-1]};}
+  return {V:V,step:step,omission:omission,runTrial:runTrial,
+    get trial(){return trial;},get history(){return history;},
+    get firstDelta(){return firstDelta;},get lastDelta(){return lastDelta;},
+    params:{alpha:alpha,gamma:gamma,lambda:lambda,reward:reward}};
+}
+function runConditioning(opts){
+  opts=opts||{};var n=(opts.trials==null?80:opts.trials);
+  var tr=createTrainer(opts);
+  for(var i=0;i<n;i++)tr.step();
+  return {trainer:tr,V:tr.V,history:tr.history,firstDelta:tr.firstDelta,
+    lastDelta:tr.lastDelta,omission:tr.omission()};
+}
+function firingRate(delta){return Math.max(0,5+18*delta);} // 示意 Hz
+// Kamin blocking：A 預訓後 AB 複合 vs 直接 AB 對照
+function runBlocking(opts){
+  opts=opts||{};var alpha=(opts.alpha==null?0.2:opts.alpha),
+    reward=(opts.reward==null?1:opts.reward),
+    pre=(opts.preTrials==null?40:opts.preTrials),comp=(opts.compoundTrials==null?40:opts.compoundTrials);
+  var wA=0,wB=0,i,d;
+  for(i=0;i<pre;i++){d=reward-wA;wA+=alpha*d;}
+  var wApre=wA;
+  for(i=0;i<comp;i++){d=reward-(wA+wB);wA+=alpha*d;wB+=alpha*d;}
+  var cA=0,cB=0;
+  for(i=0;i<comp;i++){d=reward-(cA+cB);cA+=alpha*d;cB+=alpha*d;}
+  return {wA:wA,wB:wB,wApre:wApre,controlWA:cA,controlWB:cB};
+}
+
+var $=function(id){return document.getElementById(id);};
+var state={trainer:null,omitDelta:null,block:null};
+function params(){return {alpha:+$("alpha").value/100,gamma:+$("gamma").value/100,
+  lambda:+$("lambda").value/100,reward:+$("reward").value/10};}
+function labels(){var p=params();
+  $("aVal").textContent=p.alpha.toFixed(2);$("gVal").textContent=p.gamma.toFixed(2);
+  $("lVal").textContent=p.lambda.toFixed(2);$("rVal").textContent=p.reward.toFixed(1);
+  $("tVal").textContent=$("trials").value;}
+function reset(){state.trainer=createTrainer(params());state.omitDelta=null;state.block=null;
+  $("status").textContent="已重置。每一回合：t=3 線索（CS）出現，t=20 獎賞送達。";render();}
+function render(){
+  var tr=state.trainer;labels();
+  $("sTrial").textContent=tr.trial;
+  $("sVcue").textContent=tr.V[CUE_T].toFixed(3);
+  var last=tr.history[tr.history.length-1];
+  $("sDCue").textContent=last?last.deltaCue.toFixed(3):"—";
+  $("sDRew").textContent=last?last.deltaReward.toFixed(3):"—";
+  $("sOmit").textContent=(state.omitDelta==null?"—":state.omitDelta.toFixed(3));
+  $("sBlock").textContent=state.block?(state.block.wB.toFixed(3)+" / "+state.block.controlWB.toFixed(3)):"—";
+  drawMain();drawHist();
+}
+function axes(ctx,W,H,pad){ctx.strokeStyle="#372c55";ctx.strokeRect(pad,10,W-pad*2,H-40);}
+function drawMain(){
+  var cv=$("cv");if(!cv)return;var ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+  if(!ctx)return;var W=cv.width,H=cv.height,tr=state.trainer;
+  ctx.clearRect(0,0,W,H);var pad=46,pw=W-pad*2;
+  var topH=H*0.44,botY=H*0.56,botH=H*0.36;
+  function X(t){return pad+t/(T-1)*pw;}
+  ctx.font="13px sans-serif";ctx.fillStyle="#b3a8cc";
+  ctx.fillText("V(t) 價值",pad,22);ctx.fillText("δ(t) 預測誤差 / 放電率",pad,botY-8);
+  [CUE_T,REWARD_T].forEach(function(t){ctx.strokeStyle="#372c55";ctx.setLineDash([4,4]);
+    ctx.beginPath();ctx.moveTo(X(t),26);ctx.lineTo(X(t),H-26);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#b3a8cc";ctx.fillText(t===CUE_T?"線索 CS":"獎賞",X(t)-16,H-8);});
+  var vmax=Math.max(0.1,Math.max.apply(null,tr.V));
+  ctx.strokeStyle="#a78bfa";ctx.lineWidth=2.5;ctx.beginPath();
+  for(var t=0;t<T;t++){var y=26+topH-(tr.V[t]/vmax)*topH;t?ctx.lineTo(X(t),y):ctx.moveTo(X(t),y);}
+  ctx.stroke();
+  // delta bars: first (grey) vs last (orange), zero line
+  var dmax=0.1;
+  [tr.firstDelta,tr.lastDelta].forEach(function(d){if(d)d.forEach(function(v){dmax=Math.max(dmax,Math.abs(v));});});
+  var zeroY=botY+botH*0.55;
+  ctx.strokeStyle="#55477d";ctx.beginPath();ctx.moveTo(pad,zeroY);ctx.lineTo(pad+pw,zeroY);ctx.stroke();
+  function bars(d,color,off,w){if(!d)return;ctx.fillStyle=color;
+    for(var t=0;t<T;t++){var h=(d[t]/dmax)*botH*0.5;
+      ctx.fillRect(X(t)+off,zeroY-h,w,h);}}
+  bars(tr.firstDelta,"rgba(150,150,170,.55)",-7,6);
+  bars(tr.lastDelta,"#fb923c",1,6);
+  ctx.fillStyle="#9a9ab0";ctx.fillText("■ 第一回合 δ",pad+pw-230,22);
+  ctx.fillStyle="#fb923c";ctx.fillText("■ 目前回合 δ",pad+pw-120,22);
+}
+function drawHist(){
+  var cv=$("cv2");if(!cv)return;var ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+  if(!ctx)return;var W=cv.width,H=cv.height,h=state.trainer.history;
+  ctx.clearRect(0,0,W,H);var pad=46,pw=W-pad*2,ph=H-56;
+  ctx.font="13px sans-serif";ctx.fillStyle="#b3a8cc";
+  ctx.fillText("δ 隨回合變化（紫=線索、橘=獎賞）",pad,20);
+  if(h.length<2){ctx.fillText("（訓練後顯示）",pad,48);return;}
+  var mx=0.1;h.forEach(function(r){mx=Math.max(mx,Math.abs(r.deltaCue),Math.abs(r.deltaReward));});
+  function line(key,color){ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.beginPath();
+    h.forEach(function(r,i){var x=pad+i/(h.length-1)*pw,y=30+ph-(r[key]/mx)*ph*0.92;
+      i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}
+  line("deltaCue","#a78bfa");line("deltaReward","#fb923c");
+}
+function bind(){
+  ["alpha","gamma","lambda","reward","trials"].forEach(function(id){
+    $(id).addEventListener("input",function(){labels();});});
+  $("trainBtn").addEventListener("click",function(){
+    state.trainer=createTrainer(params());state.omitDelta=null;
+    var n=+$("trials").value;for(var i=0;i<n;i++)state.trainer.step();
+    $("status").textContent="已訓練 "+n+" 回合：δ 已由獎賞轉移至線索（見下圖）。";render();});
+  $("stepBtn").addEventListener("click",function(){state.trainer.step();
+    $("status").textContent="第 "+state.trainer.trial+" 回合完成。";render();});
+  $("omitBtn").addEventListener("click",function(){
+    var o=state.trainer.omission();state.omitDelta=o.deltaReward;
+    $("status").textContent="省略測試：獎賞時刻 δ = "+o.deltaReward.toFixed(3)+"（負值＝多巴胺凹陷 dip）。";render();});
+  $("blockBtn").addEventListener("click",function(){
+    var p=params();state.block=runBlocking({alpha:p.alpha,reward:p.reward});
+    $("status").textContent="Blocking：A 預訓後 B 權重 "+state.block.wB.toFixed(3)+
+      "，遠小於對照組 "+state.block.controlWB.toFixed(3)+"。";render();});
+  $("resetBtn").addEventListener("click",reset);
+  labels();reset();
+}
+if(document.body)bind();else document.addEventListener("DOMContentLoaded",bind); // script 在 DOM 之後，可立即初始化
+window.__app={T:T,CUE_T:CUE_T,REWARD_T:REWARD_T,createTrainer:createTrainer,
+  runConditioning:runConditioning,runBlocking:runBlocking,firingRate:firingRate,state:state};
+</script></body></html>
